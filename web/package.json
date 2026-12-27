@@ -1,0 +1,19 @@
+{
+  "name": "jellynfo-web",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "build": "vite build && node compress.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/onest": "5.3.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte": "5.62.0",
+    "svelte-check": "4.8.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  }
+}

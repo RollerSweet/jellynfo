@@ -1,0 +1,20 @@
+.env
+.env.*
+!.env.example
+web/node_modules/
+web/dist/
+/jellynfo
+/data/
+.DS_Store
+*.log
+*.pem
+*.key
+# database dumps and backups
+*.sql.gz
+*.dump
+backups/
+# editors and tools
+.idea/
+.vscode/
+.claude/
+web/.svelte-kit/

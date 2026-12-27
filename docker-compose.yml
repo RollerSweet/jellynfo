@@ -1,0 +1,99 @@
+# Jellynfo: who watched what, and when.
+#
+#   ./scripts/setup.sh            makes .env with random secrets (only once)
+#   docker compose up -d          starts everything
+#   docker compose logs app       shows the password for the first sign-in
+#
+# Settings live in .env. Both containers get that file as a secret, so its
+# values do not show up in "docker inspect" or in the environment.
+
+name: jellynfo
+
+services:
+  app:
+    image: ghcr.io/rollersweet/jellynfo:latest
+    container_name: jellynfo
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${JELLYNFO_BIND:-0.0.0.0}:${JELLYNFO_PORT:-5359}:5359"
+    environment:
+      JELLYNFO_LISTEN: ":5359"
+      JELLYNFO_DATA_DIR: /data
+      GOMEMLIMIT: 400MiB
+    secrets:
+      - source: env
+        target: jellynfo.env
+    volumes:
+      - "${DATA_FOLDER:-data}:/data"
+      - "db-password:/run/jellynfo-db:ro"
+    networks: [web, db]
+    # A media server on this same machine: http://host.docker.internal:8096
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # It starts as root only to read the secret above, then works as a user
+    # without any rights. Nothing in the container can be written except /data.
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "/jellynfo", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  db:
+    image: postgres:18.7-alpine
+    container_name: jellynfo-db
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/jellynfo/db-entrypoint.sh"]
+    command: ["-c", "max_connections=30", "-c", "jit=off"]
+    secrets:
+      - source: env
+        target: jellynfo.env
+    volumes:
+      - "${DATABASE_FOLDER:-db}:/var/lib/postgresql"
+      - "db-password:/run/jellynfo-db"
+      - "./docker/db-entrypoint.sh:/jellynfo/db-entrypoint.sh:ro"
+    # Only the app can reach it: no port on your machine, no way to the internet.
+    networks: [db]
+    read_only: true
+    tmpfs: ["/tmp", "/run/postgresql"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 128m
+    mem_limit: 1g
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    stop_grace_period: 30s
+    logging: *logging
+
+networks:
+  web:
+  db:
+    internal: true
+
+volumes:
+  data:
+  db:
+  db-password:
+
+secrets:
+  env:
+    file: ./.env

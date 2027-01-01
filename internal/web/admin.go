@@ -65,6 +65,7 @@ func (s *Server) routes(m *http.ServeMux) {
 	h("GET /api/events", signedIn, s.events)
 	j("GET /api/title/{id}", signedIn, s.title)
 	j("GET /api/play/{id}", signedIn, s.play)
+	j("GET /api/marks", signedIn, s.marks)
 	j("GET /api/find", signedIn, s.findEpisodes)
 	h("GET /api/export/history.csv", signedIn, s.exportCSV)
 	h("GET /go/{id}", signedIn, s.goTo)

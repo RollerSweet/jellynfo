@@ -359,6 +359,20 @@ func (s *Server) play(r *http.Request) (any, error) {
 		method, reasons, away, CASE WHEN $3 THEN ip ELSE '' END AS ip, stream, source, device, client, library FROM play_list WHERE id = $1 AND ($2 = 0 OR person_id = $2) AND ($3 OR tracked)`, id(r, "id"), x.Scope(), x.Admin())
 }
 
+// marks tells when plays were paused, went on or skipped. Only those that were
+// seen live have them.
+func (s *Server) marks(r *http.Request) (any, error) {
+	x := who(r)
+	var ids []int64
+	for _, v := range strings.Split(clip(r.URL.Query().Get("ids"), 8000), ",") {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			ids = append(ids, n)
+		}
+	}
+	return s.DB.JSON(r.Context(), `SELECT coalesce(json_object_agg(p.id, p.marks), '{}') FROM plays p JOIN play_list v ON v.id = p.id
+		WHERE p.id = ANY($1) AND p.marks <> '[]' AND ($2 = 0 OR p.person_id = $2) AND ($3 OR v.tracked)`, ids, x.Scope(), x.Admin())
+}
+
 // goTo sends the browser to the page of this title in Jellyfin or Emby.
 func (s *Server) goTo(w http.ResponseWriter, r *http.Request) {
 	var server int

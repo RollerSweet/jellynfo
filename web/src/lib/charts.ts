@@ -479,10 +479,14 @@ export function guide(day: number, o: Omit<Filter, 'a' | 'b'>, to: { title: (i: 
         span = q.n > 1 ? (s.k === 'show' ? `${epTxt(q.f)} to ${epTxt(s)}` : pl(q.n, 'song')) : epTxt(s) || s.nm;
       return {
         cls: CK[s.k] + (off ? ' op' : '') + (live ? ' lv' : '') + wordCls(t.n),
-        x: P(x0),
-        w: P(w),
+        x0,
+        wd: w,
+        from: q.st,
+        to: live ? NOW : q.end,
         n: t.n,
-        cuts: s.k === 'show' ? q.cuts.map((m) => P(((X(m) - x0) / w) * 100)) : [],
+        cuts: s.k === 'show' ? q.cuts : [],
+        /* what is needed to leave out the pauses and to tell the place in the title */
+        parts: q.all.map((y) => ({ id: y.id, name: q.n > 1 ? epTxt(y) || y.nm : '', known: y.b > 0, marks: y.L?.marks, live: !!y.live })),
         sub:
           s.k === 'show'
             ? span

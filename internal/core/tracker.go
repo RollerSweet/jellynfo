@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -70,6 +71,7 @@ type Live struct {
 	IP       string   `json:"ip,omitempty"`
 	Stream   Stream   `json:"stream"`
 	At       int64    `json:"at"` // when this was measured
+	Marks    []Mark   `json:"marks,omitempty"`
 }
 
 // play is a stream the tracker follows. Its row exists in the database from the
@@ -94,6 +96,7 @@ type closed struct {
 	watched, paused int
 	position        int
 	pct             float32
+	marks           []Mark
 }
 
 // watch asks one server again and again what is playing.
@@ -158,7 +161,7 @@ func (a *App) found(ctx context.Context, s *Server) {
 func (s *Server) restore(ctx context.Context, a *App) error {
 	rows, err := a.DB.Query(ctx, `
 		SELECT p.id, p.person_id, coalesce(p.item_id, 0), coalesce(i.top_id, p.item_id, 0), p.remote_item, u.remote_id, coalesce(d.remote_id, ''), coalesce(p.device_id, 0),
-		       p.started_at, p.seen_at, p.watched_s, p.paused_s, p.position_s, p.runtime_s, p.kind, p.item_name, p.top_name, p.method, p.reasons, p.away, p.again, p.ip,
+		       p.started_at, p.seen_at, p.watched_s, p.paused_s, p.position_s, p.runtime_s, p.kind, p.item_name, p.top_name, p.method, p.reasons, p.away, p.again, p.ip, p.marks,
 		       CASE WHEN p.kind = 'show' THEN i.season_no END, CASE WHEN p.kind = 'show' THEN i.episode_no END
 		FROM plays p JOIN people u ON u.id = p.person_id LEFT JOIN devices d ON d.id = p.device_id LEFT JOIN items i ON i.id = p.item_id
 		WHERE p.server_id = $1 AND p.ended_at IS NULL`, s.ID)
@@ -170,7 +173,7 @@ func (s *Server) restore(ctx context.Context, a *App) error {
 		p := &play{}
 		var item, person, dev string
 		var w, z int
-		if err := rows.Scan(&p.ID, &p.Person, &p.Item, &p.Title, &item, &person, &dev, &p.Device, &p.start, &p.seen, &w, &z, &p.Position, &p.Runtime, &p.Kind, &p.Name, &p.Top, &p.Method, &p.Reasons, &p.Away, &p.Again, &p.IP, &p.Season, &p.Episode); err != nil {
+		if err := rows.Scan(&p.ID, &p.Person, &p.Item, &p.Title, &item, &person, &dev, &p.Device, &p.start, &p.seen, &w, &z, &p.Position, &p.Runtime, &p.Kind, &p.Name, &p.Top, &p.Method, &p.Reasons, &p.Away, &p.Again, &p.IP, &p.Marks, &p.Season, &p.Episode); err != nil {
 			return err
 		}
 		p.watched, p.paused, p.far, p.Server, p.Started = float64(w), float64(z), p.Position, s.ID, p.start.Unix()
@@ -198,8 +201,8 @@ func (p *play) pct() float32 {
 }
 
 func (p *play) store(ctx context.Context, a *App) {
-	_, err := a.DB.Exec(ctx, `UPDATE plays SET seen_at = $2, watched_s = $3, paused_s = $4, position_s = $5, pct = $6, method = $7, reasons = $8, stream = $9, runtime_s = $10 WHERE id = $1`,
-		p.ID, p.seen, int(p.watched), int(p.paused), p.far, p.pct(), p.Method, p.Reasons, mustJSON(p.Stream), p.Runtime)
+	_, err := a.DB.Exec(ctx, `UPDATE plays SET seen_at = $2, watched_s = $3, paused_s = $4, position_s = $5, pct = $6, method = $7, reasons = $8, stream = $9, runtime_s = $10, marks = $11 WHERE id = $1`,
+		p.ID, p.seen, int(p.watched), int(p.paused), p.far, p.pct(), p.Method, p.Reasons, mustJSON(p.Stream), p.Runtime, p.marksJSON())
 	if err != nil {
 		slog.Error("Can't save a running play", "error", err)
 		return
@@ -244,6 +247,7 @@ func (a *App) observe(ctx context.Context, s *Server, list []jelly.Session, now 
 			// sleeping computer, is not counted at all.
 			gap := now.Sub(p.seen)
 			if gap > longest {
+				p.mark(p.seen, false, false)
 				gap = 0
 			}
 			p.count(now, gap.Seconds())
@@ -256,9 +260,11 @@ func (a *App) observe(ctx context.Context, s *Server, list []jelly.Session, now 
 		if t := it.RunTimeTicks; t > 0 {
 			p.Runtime = jelly.Seconds(t)
 		}
+		before := p.Position
 		if pos := jelly.Seconds(x.PlayState.PositionTicks); pos > 0 {
 			p.move(pos, now)
 		}
+		p.note(now, p.Position != before)
 		m, why, st := describe(x)
 		if st.To == nil && p.Stream.To != nil && x.PlayState.PlayMethod != "DirectPlay" {
 			// The server is done converting and says nothing about it any more.
@@ -384,15 +390,17 @@ func (a *App) begin(ctx context.Context, s *Server, x jelly.Session, now time.Ti
 		b := &closed{}
 		var started time.Time
 		err := a.DB.QueryRow(ctx, `
-			SELECT id, started_at, ended_at, watched_s, paused_s, position_s, pct, again FROM plays
+			SELECT id, started_at, ended_at, watched_s, paused_s, position_s, pct, again, marks FROM plays
 			WHERE server_id = $1 AND person_id = $2 AND remote_item = $3 AND ended_at > $4 AND NOT finished AND source = 'live'
 			ORDER BY ended_at DESC LIMIT 1`, s.ID, person, it.ID, now.Add(-time.Duration(set.MergeHours*float64(time.Hour)))).
-			Scan(&p.ID, &started, &b.ended, &b.watched, &b.paused, &b.position, &b.pct, &p.Again)
+			Scan(&p.ID, &started, &b.ended, &b.watched, &b.paused, &b.position, &b.pct, &p.Again, &b.marks)
 		if err == nil {
 			p.start, p.Started, p.before = started, started.Unix(), b
 			p.watched, p.far = float64(b.watched), max(p.far, b.position)
 			p.paused = float64(b.paused) + now.Sub(b.ended).Seconds()
 			_, err = a.DB.Exec(ctx, `UPDATE plays SET ended_at = NULL, seen_at = $2, device_id = $3, ip = $4, away = $5 WHERE id = $1`, p.ID, now, nz(p.Device), p.IP, p.Away)
+			p.Marks = slices.Clip(b.marks)
+			p.note(now, true)
 			p.dirty = true
 			return p, err
 		}
@@ -430,7 +438,7 @@ func (a *App) finish(ctx context.Context, s *Server, p *play) {
 		// Too short to keep. A play that was continued goes back to how it was.
 		var err error
 		if b := p.before; b != nil {
-			_, err = a.DB.Exec(ctx, `UPDATE plays SET ended_at = $2, watched_s = $3, paused_s = $4, position_s = $5, pct = $6 WHERE id = $1`, p.ID, b.ended, b.watched, b.paused, b.position, b.pct)
+			_, err = a.DB.Exec(ctx, `UPDATE plays SET ended_at = $2, watched_s = $3, paused_s = $4, position_s = $5, pct = $6, marks = $7 WHERE id = $1`, p.ID, b.ended, b.watched, b.paused, b.position, b.pct, marksJSON(b.marks))
 		} else {
 			_, err = a.DB.Exec(ctx, `DELETE FROM plays WHERE id = $1`, p.ID)
 		}
@@ -441,8 +449,9 @@ func (a *App) finish(ctx context.Context, s *Server, p *play) {
 		return
 	}
 	done := p.pct() >= float32(set.FinishedPct)
-	_, err := a.DB.Exec(ctx, `UPDATE plays SET ended_at = $2, seen_at = $2, watched_s = $3, paused_s = $4, position_s = $5, pct = $6, finished = $7, method = $8, reasons = $9, stream = $10, runtime_s = $11 WHERE id = $1`,
-		p.ID, p.end(), int(p.watched), int(p.paused), p.far, p.pct(), done, p.Method, p.Reasons, mustJSON(p.Stream), p.Runtime)
+	p.stop(p.end())
+	_, err := a.DB.Exec(ctx, `UPDATE plays SET ended_at = $2, seen_at = $2, watched_s = $3, paused_s = $4, position_s = $5, pct = $6, finished = $7, method = $8, reasons = $9, stream = $10, runtime_s = $11, marks = $12 WHERE id = $1`,
+		p.ID, p.end(), int(p.watched), int(p.paused), p.far, p.pct(), done, p.Method, p.Reasons, mustJSON(p.Stream), p.Runtime, p.marksJSON())
 	if err != nil {
 		slog.Error("Can't save a finished play", "error", err)
 		return

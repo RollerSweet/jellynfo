@@ -1126,6 +1126,21 @@ i.k {
 .gb.lv {
   border-radius: 9px 0 0 9px;
 }
+/* paused: grey with diagonal stripes, so it reads neither as watching nor as nothing */
+.gz,
+.le i.pz {
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--mut) 55%, var(--g)) 0 3px, color-mix(in srgb, var(--mut) 20%, var(--g)) 3px 8px);
+}
+.gz {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  z-index: 1;
+  cursor: pointer;
+}
 .gh {
   position: absolute;
   top: 0;

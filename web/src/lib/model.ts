@@ -128,6 +128,7 @@ export interface Live {
   started: number;
   watched: number;
   position: number;
+  marks?: [at: number, pos: number, on: number][];
   runtime: number;
   paused: boolean;
   method: 'direct' | 'remux' | 'transcode';
@@ -554,7 +555,7 @@ export function setLive(list: Live[]): boolean {
     .map(livePlay)
     .filter(Boolean)
     .sort((a, b) => a.P.i - b.P.i || b.st - a.st);
-  const now = JSON.stringify(LIVE.map((s) => [s.id, s.paused, s.m, s.T.i, s.D.i]));
+  const now = JSON.stringify(LIVE.map((s) => [s.id, s.paused, s.m, s.T.i, s.D.i, s.L!.marks?.length]));
   if (now === sig) return false;
   sig = now;
   link();
